@@ -5172,7 +5172,8 @@ function Students({ scopeProfile = null, isAdmin = true }) {
     `${SESSION_PREFIX}:students:selectedStudentId`,
     ''
   );
-  const [message, setMessage] = useState('');
+  const [message, setMessage] = useState(null);
+  const showMessage = (text, failed = false) => setMessage(text ? { text, failed } : null);
   const filtered = useMemo(() => {
     const value = query.toLowerCase();
     const scopedClassIds = new Set(scopedClasses.data.map((item) => item.class_id));
@@ -5200,14 +5201,14 @@ function Students({ scopeProfile = null, isAdmin = true }) {
 
   const create = async (event) => {
     event.preventDefault();
-    setMessage('');
+    showMessage('');
     const payload = {
       ...form,
       oib: form.oib.trim() || null,
       email: form.email.trim() || null,
     };
     const { error } = await supabase.from('registry_students').insert(payload);
-    setMessage(error ? error.message : 'Učenik je dodan u e-Maticu.');
+    showMessage(error?.message ?? 'Učenik je dodan u e-Maticu.', !!error);
     if (!error) {
       setForm({ first_name: '', last_name: '', oib: '', email: '' });
       students.reload();
@@ -5218,14 +5219,14 @@ function Students({ scopeProfile = null, isAdmin = true }) {
     const confirmed = window.confirm(`Označiti učenika ${student.full_name} kao ispisanog?`);
     if (!confirmed) return;
 
-    setMessage('');
+    showMessage('');
     const { error } = await supabase.rpc('mark_registry_student_dropped_out', {
       p_registry_student_id: student.registry_student_id,
       p_exit_reason: 'Ispis evidentiran kroz e-Upisi aplikaciju.',
       p_exited_on: new Date().toISOString().slice(0, 10),
     });
 
-    setMessage(error ? error.message : 'Učenik je označen kao ispisan.');
+    showMessage(error?.message ?? 'Učenik je označen kao ispisan.', !!error);
     students.reload();
   };
 
@@ -5247,7 +5248,7 @@ function Students({ scopeProfile = null, isAdmin = true }) {
 
       {isAdmin && (
         <StudentWorkbook onSaved={(status) => {
-          setMessage(status);
+          showMessage(status);
           refreshStudents();
         }} />
       )}
@@ -5281,7 +5282,7 @@ function Students({ scopeProfile = null, isAdmin = true }) {
             </div>
           }
         >
-          {message && <p className="notice">{message}</p>}
+          {message && <p role={message.failed ? "alert" : "status"} className={message.failed ? "error-row" : "notice"}>{message.text}</p>}
           <DataState state={students}>
             <Table
               columns={['Učenik', 'OIB', 'Status', 'Škola', 'Razred', 'e-Dnevnik', 'Akcije']}
@@ -5308,7 +5309,7 @@ function Students({ scopeProfile = null, isAdmin = true }) {
         <StudentDetailPanel
           isAdmin={isAdmin}
           student={selectedStudent}
-          onMessage={setMessage}
+          onMessage={showMessage}
           onRefresh={refreshStudents}
         />
       </div>
@@ -5346,7 +5347,7 @@ function StudentDetailPanel({ student, onMessage, onRefresh, isAdmin }) {
       .update(buildStudentCardPayload(edit, student))
       .eq('id', student.registry_student_id);
 
-    onMessage(error ? error.message : 'Podaci učenika su spremljeni.');
+    onMessage(error?.message ?? 'Podaci učenika su spremljeni.', !!error);
     if (!error) onRefresh();
   };
 
@@ -5360,7 +5361,7 @@ function StudentDetailPanel({ student, onMessage, onRefresh, isAdmin }) {
       p_status: action.status,
     });
 
-    onMessage(error ? error.message : 'Status učenika je promijenjen.');
+    onMessage(error?.message ?? 'Status učenika je promijenjen.', !!error);
     if (!error) {
       setAction((current) => ({ ...current, status: '' }));
       onRefresh();
@@ -5378,7 +5379,7 @@ function StudentDetailPanel({ student, onMessage, onRefresh, isAdmin }) {
       p_reason: action.reason || 'Premještaj evidentiran kroz profil učenika.',
     });
 
-    onMessage(error ? error.message : 'Učenik je premješten u odabrani razred.');
+    onMessage(error?.message ?? 'Učenik je premješten u odabrani razred.', !!error);
     if (!error) {
       setAction((current) => ({ ...current, class_id: '', reason: '' }));
       onRefresh();
@@ -5396,7 +5397,7 @@ function StudentDetailPanel({ student, onMessage, onRefresh, isAdmin }) {
       .delete()
       .eq('id', student.registry_student_id);
 
-    onMessage(error ? error.message : 'Učenik je obrisan iz e-Matice.');
+    onMessage(error?.message ?? 'Učenik je obrisan iz e-Matice.', !!error);
     if (!error) onRefresh();
   };
 

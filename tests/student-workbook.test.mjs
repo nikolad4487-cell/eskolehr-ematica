@@ -37,6 +37,7 @@ test('workbook uses active scoped registrations and imports missing values atomi
   `);
   await db.exec(await readFile(new URL('../supabase/migrations/20261205000101_student_demographics_workbook.sql', import.meta.url), 'utf8'));
   await db.exec(await readFile(new URL('../supabase/migrations/20261206000100_all_classes_student_workbook.sql', import.meta.url), 'utf8'));
+  await db.exec(await readFile(new URL('../supabase/migrations/20261206000101_optimize_registry_workbook_import.sql', import.meta.url), 'utf8'));
   await db.exec('set role authenticated');
   assert.deepEqual((await db.query('select id from registry_workbook_classes()')).rows, [{ id: '1A' }]);
   assert.equal((await db.query("select * from registry_workbook_students('1A')")).rows.length, 2);
@@ -66,5 +67,18 @@ test('workbook uses active scoped registrations and imports missing values atomi
   assert.deepEqual(await allImport([input(4), input(1)], true), { dates: 1, genders: 1 });
   assert.deepEqual(await allImport([input(4), input(1)], false), { dates: 1, genders: 1 });
   assert.deepEqual(await allImport([input(4), input(1)], false), { dates: 0, genders: 0 });
+  await db.exec('reset role');
+  const batch = Array.from({ length: 240 }, (_, index) => input(1000 + index));
+  await db.query(`insert into registry_students
+    select ucenik_id::uuid,'Test',ucenik_id,null,null,null
+    from jsonb_to_recordset($1) as r(ucenik_id text)`, [batch]);
+  await db.query(`insert into student_class_enrollments
+    select '2A',ucenik_id::uuid,null,'ACTIVE'
+    from jsonb_to_recordset($1) as r(ucenik_id text)`, [batch]);
+  await db.exec('set role authenticated');
+  assert.deepEqual(await allImport(batch, true), { dates: 240, genders: 240 });
+  assert.deepEqual(await allImport(batch, false), { dates: 240, genders: 240 });
+  assert.deepEqual(await allImport(batch, false), { dates: 0, genders: 0 });
+
 
 });

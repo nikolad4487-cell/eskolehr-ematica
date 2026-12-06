@@ -25,6 +25,9 @@ export default function StudentWorkbook({ onSaved }) {
 
   async function rpc(name, args) {
     const result = await supabase.rpc(name, args);
+    if (result.error?.code === '57014' || /statement timeout/i.test(result.error?.message ?? '')) {
+      throw new Error('Baza je prekinula radnju zbog isteka vremena. Podaci iz ovog zahtjeva nisu spremljeni.');
+    }
     if (result.error) throw new Error(result.error.message);
     return result.data;
   }
@@ -58,7 +61,7 @@ export default function StudentWorkbook({ onSaved }) {
 
   return (
     <section>
-      {error && <p role="alert" className="notice">{error}</p>}
+      {error && <p role="alert" className="error-row">{error}</p>}
       {!classes ? (
         <button className="small-button" type="button" disabled={busy}
           onClick={() => void run(async () => setClasses(await rpc('registry_workbook_classes', {})))}>
