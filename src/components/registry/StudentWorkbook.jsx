@@ -9,6 +9,7 @@ const emptyProgress = { processed: 0, dates: 0, genders: 0 };
 export default function StudentWorkbook({ onSaved }) {
   const [classes, setClasses] = useState(null);
   const [classId, setClassId] = useState('');
+  const [replaceBirthDates, setReplaceBirthDates] = useState(false);
   const [file, setFile] = useState(null);
   const [preview, setPreview] = useState(null);
   const [progress, setProgress] = useState(emptyProgress);
@@ -55,20 +56,21 @@ export default function StudentWorkbook({ onSaved }) {
     if (!file) return;
     if (file.size > 1024 * 1024) throw new Error('Excel datoteka smije imati najviše 1 MB.');
     const rows = readStudentWorkbook(new Uint8Array(await file.arrayBuffer()), maxRows);
-    const counts = await rpc('import_registry_workbook', { class_id: targetClass, rows, preview: true });
+    const counts = await rpc('import_registry_workbook', { class_id: targetClass, rows, preview: true, ...(replaceBirthDates && { replace_birth_dates: true }) });
     setProgress(emptyProgress);
-    setPreview({ rows, ...counts });
+    setPreview({ rows, replaceBirthDates, ...counts });
   }
 
   async function save() {
     const counts = await saveStudentWorkbook(
       preview.rows,
-      (rows) => rpc('import_registry_workbook', { class_id: targetClass, rows, preview: false }),
+      (rows) => rpc('import_registry_workbook', { class_id: targetClass, rows, preview: false, ...(preview.replaceBirthDates && { replace_birth_dates: true }) }),
       progress,
       setProgress,
     );
     setPreview(null);
     setFile(null);
+    setReplaceBirthDates(false);
     onSaved(`Upisani datumi rođenja: ${counts.dates}. Upisane oznake spola: ${counts.genders}.`);
   }
 
@@ -86,6 +88,7 @@ export default function StudentWorkbook({ onSaved }) {
           <p>Preuzmite jedan ili sve razrede, popunite stupce datum_rodenja i spol (M ili Ž) pa vratite istu .xlsx datoteku. Prazne ćelije ostavljaju postojeću vrijednost.</p>
           <label>Razred <select value={classId} disabled={busy} onChange={(event) => {
             setClassId(event.target.value);
+            setReplaceBirthDates(false);
             setFile(null);
             setPreview(null);
             setError('');
@@ -99,6 +102,7 @@ export default function StudentWorkbook({ onSaved }) {
           {classId && (preview ? (
             <div>
               <p>Za upis: datumi rođenja {preview.dates}, oznake spola {preview.genders}.</p>
+              {preview.replaceBirthDates && <p>Različiti postojeći datumi rođenja zamijenit će se datumima iz Excela.</p>}
               <p>Unos se sprema u skupinama. Ako se prekine, spremljene skupine ostaju upisane.</p>
               {(busy || progress.processed > 0) && (
                 <p role="status">
@@ -117,6 +121,13 @@ export default function StudentWorkbook({ onSaved }) {
                 setFile(event.target.files?.[0] ?? null);
                 setError('');
               }} /></label>
+              <label>
+                <input type="checkbox" checked={replaceBirthDates} disabled={busy} onChange={(event) => {
+                  setReplaceBirthDates(event.target.checked);
+                  setError('');
+                }} />
+                Ispravi postojeće datume rođenja
+              </label>
               <button type="submit" className="primary" disabled={busy || !file}>Provjeri Excel</button>
             </form>
           ))}

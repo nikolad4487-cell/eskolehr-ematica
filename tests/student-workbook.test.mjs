@@ -42,6 +42,7 @@ test('workbook uses active scoped registrations and imports missing values atomi
   await db.exec(await readFile(new URL('../supabase/migrations/20261206000101_optimize_registry_workbook_import.sql', import.meta.url), 'utf8'));
   await db.exec("alter table registry_students add column status text default 'ACTIVE'");
   await db.exec(await readFile(new URL('../supabase/migrations/20261206000102_limit_workbook_import_to_requested_students.sql', import.meta.url), 'utf8'));
+  await db.exec(await readFile(new URL('../supabase/migrations/20261206000103_allow_workbook_birth_date_corrections.sql', import.meta.url), 'utf8'));
   assert.deepEqual((await db.query('select total_students_count::int as total, active_students_count::int as active, linked_to_ednevnik_count::int as linked from v_ematica_dashboard_stats')).rows, [{ total: 3, active: 3, linked: 1 }]);
   await db.exec('set role authenticated');
   assert.deepEqual((await db.query('select id from registry_workbook_classes()')).rows, [{ id: '1A' }]);
@@ -59,6 +60,20 @@ test('workbook uses active scoped registrations and imports missing values atomi
   assert.deepEqual(await call([input(1)], false), { dates: 1, genders: 1 });
   assert.equal(await readGender(), 'Ž');
   assert.deepEqual(await call([input(1)], false), { dates: 0, genders: 0 });
+  const correct = async (rows, preview, replaceBirthDates = true) =>
+    (await db.query("select import_registry_workbook('1A',$1,$2,$3) as result", [rows,preview,replaceBirthDates])).rows[0].result;
+  const readBirthDate = async () =>
+    (await db.query('select date_of_birth::text from registry_students where id=$1', [id(2)])).rows[0].date_of_birth;
+  await assert.rejects(correct([input(2)], false, false), /drugačiji datum/);
+  await assert.rejects(correct([input(3)], false), /nije na popisu/);
+  await assert.rejects(correct([{ ...input(1), spol: 'M' }], false), /drugačija oznaka/);
+  assert.deepEqual(await correct([input(2)], true), { dates: 1, genders: 1 });
+  assert.equal(await readBirthDate(), '2014-06-01');
+  assert.deepEqual(await correct([input(2)], false), { dates: 1, genders: 1 });
+  assert.equal(await readBirthDate(), '2015-03-15');
+  assert.deepEqual(await correct([input(2)], false), { dates: 0, genders: 0 });
+  assert.deepEqual(await correct([{ ...input(2), datum_rodenja: '' }], false), { dates: 0, genders: 0 });
+  assert.equal(await readBirthDate(), '2015-03-15');
   await db.exec('reset role');
   await db.query("insert into classes values ('2A','2.A','school',1,true,'2026')");
   await db.query("insert into registry_students values ($1,'Test','D',null,null,null)", [id(4)]);
