@@ -1,3 +1,4 @@
+import StudentWorkbook from "./components/registry/StudentWorkbook";
 import ElectronicIdentity from './components/ElectronicIdentity';
 import DataQuality from './components/registry/DataQuality';
 import YearClosure from './components/registry/YearClosure';
@@ -5195,6 +5196,13 @@ function Students({ scopeProfile = null, isAdmin = true }) {
           <button className="primary" type="submit"><UserPlus size={18} /><span>Dodaj</span></button>
         </form>
       </Panel>
+
+      {isAdmin && (
+        <StudentWorkbook onSaved={(status) => {
+          setMessage(status);
+          refreshStudents();
+        }} />
+      )}
 
       <div className="master-detail">
         <Panel
