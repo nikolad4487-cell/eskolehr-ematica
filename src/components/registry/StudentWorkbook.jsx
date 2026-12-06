@@ -29,24 +29,28 @@ export default function StudentWorkbook({ onSaved }) {
     return result.data;
   }
 
+  const allClasses = classId === 'all-classes';
+  const targetClass = allClasses ? null : classId;
+  const maxRows = allClasses ? 2000 : 200;
+
   async function download() {
-    const rows = await rpc('registry_workbook_students', { class_id: classId });
-    if (!rows.length || rows.length > 200) throw new Error('Za predložak razred mora imati od 1 do 200 aktivnih učenika povezanih s e-Maticom.');
+    const rows = await rpc('registry_workbook_students', { class_id: targetClass });
+    if (!rows.length || rows.length > maxRows) throw new Error(`Predložak mora imati od 1 do ${maxRows} aktivnih učenika povezanih s e-Maticom.`);
     const ordered = rows.map(({ ucenik_id, ime, prezime, datum_rodenja, spol }) => ({ ucenik_id, ime, prezime, datum_rodenja, spol }));
-    const name = classes.find((item) => item.id === classId)?.name ?? 'razred';
+    const name = allClasses ? 'svi-razredi' : classes.find((item) => item.id === classId)?.name ?? 'razred';
     downloadRows(ordered, `ucenici-${name.replace(/[^\p{L}\p{N}.-]+/gu, '-')}.xlsx`, 'xlsx');
   }
 
   async function review() {
     if (!file) return;
     if (file.size > 1024 * 1024) throw new Error('Excel datoteka smije imati najviše 1 MB.');
-    const rows = readStudentWorkbook(new Uint8Array(await file.arrayBuffer()));
-    const counts = await rpc('import_registry_workbook', { class_id: classId, rows, preview: true });
+    const rows = readStudentWorkbook(new Uint8Array(await file.arrayBuffer()), maxRows);
+    const counts = await rpc('import_registry_workbook', { class_id: targetClass, rows, preview: true });
     setPreview({ rows, ...counts });
   }
 
   async function save() {
-    const counts = await rpc('import_registry_workbook', { class_id: classId, rows: preview.rows, preview: false });
+    const counts = await rpc('import_registry_workbook', { class_id: targetClass, rows: preview.rows, preview: false });
     setPreview(null);
     setFile(null);
     onSaved(`Upisani datumi rođenja: ${counts.dates}. Upisane oznake spola: ${counts.genders}.`);
@@ -63,7 +67,7 @@ export default function StudentWorkbook({ onSaved }) {
       ) : (
         <>
           <h3>Excel unos podataka učenika</h3>
-          <p>Preuzmite razred, popunite stupce datum_rodenja i spol (M ili Ž) pa vratite istu .xlsx datoteku. Prazne ćelije ostavljaju postojeću vrijednost.</p>
+          <p>Preuzmite jedan ili sve razrede, popunite stupce datum_rodenja i spol (M ili Ž) pa vratite istu .xlsx datoteku. Prazne ćelije ostavljaju postojeću vrijednost.</p>
           <label>Razred <select value={classId} disabled={busy} onChange={(event) => {
             setClassId(event.target.value);
             setFile(null);
@@ -71,6 +75,7 @@ export default function StudentWorkbook({ onSaved }) {
             setError('');
           }}>
             <option value="">Odaberite razred</option>
+            {!!classes.length && <option value="all-classes">Svi razredi</option>}
             {classes.map((item) => <option key={item.id} value={item.id}>{item.name} · {item.school} · {item.school_year}</option>)}
           </select></label>
           {!classes.length && <p>Nema dostupnih aktivnih razreda.</p>}

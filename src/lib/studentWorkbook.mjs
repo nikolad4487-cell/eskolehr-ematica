@@ -20,11 +20,11 @@ export function normalizeWorkbookDate(raw, numeric, date1904 = false) {
     parsed.toISOString().slice(0, 10) === date ? date : null;
 }
 
-export function readStudentWorkbook(bytes) {
+export function readStudentWorkbook(bytes, maxRows = 200) {
   const members = new Set(['xl/workbook.xml', 'xl/worksheets/sheet1.xml', 'xl/sharedStrings.xml']);
   const files = unzipSync(bytes, { filter: (entry) => {
     if (!members.has(entry.name)) return false;
-    if (entry.originalSize > 1024 * 1024) throw new Error('Excel datoteka je prevelika.');
+    if (entry.originalSize > 4 * 1024 * 1024) throw new Error('Excel datoteka je prevelika.');
     return true;
   } });
   const parser = new DOMParser();
@@ -76,6 +76,6 @@ export function readStudentWorkbook(bytes) {
     if (gender && gender !== 'M' && gender !== 'Ž') throw new Error(`Redak ${rowNumber}: spol mora biti M ili Ž.`);
     rows.push({ ucenik_id: id, datum_rodenja: date, spol: gender });
   }
-  if (!rows.length || rows.length > 200) throw new Error('Predložak mora sadržavati od 1 do 200 učenika.');
+  if (!rows.length || rows.length > maxRows) throw new Error(`Predložak mora sadržavati od 1 do ${maxRows} učenika.`);
   return rows;
 }

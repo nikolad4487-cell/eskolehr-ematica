@@ -36,6 +36,7 @@ test('workbook uses active scoped registrations and imports missing values atomi
     grant update on registry_students to authenticated;
   `);
   await db.exec(await readFile(new URL('../supabase/migrations/20261205000101_student_demographics_workbook.sql', import.meta.url), 'utf8'));
+  await db.exec(await readFile(new URL('../supabase/migrations/20261206000100_all_classes_student_workbook.sql', import.meta.url), 'utf8'));
   await db.exec('set role authenticated');
   assert.deepEqual((await db.query('select id from registry_workbook_classes()')).rows, [{ id: '1A' }]);
   assert.equal((await db.query("select * from registry_workbook_students('1A')")).rows.length, 2);
@@ -52,4 +53,18 @@ test('workbook uses active scoped registrations and imports missing values atomi
   assert.deepEqual(await call([input(1)], false), { dates: 1, genders: 1 });
   assert.equal(await readGender(), 'Ž');
   assert.deepEqual(await call([input(1)], false), { dates: 0, genders: 0 });
+  await db.exec('reset role');
+  await db.query("insert into classes values ('2A','2.A','school',1,true,'2026')");
+  await db.query("insert into registry_students values ($1,'Test','D',null,null,null)", [id(4)]);
+  await db.query("insert into student_class_enrollments values ('2A',$1,null,'ACTIVE'),('2A',$2,null,'ACTIVE')", [id(4),id(1)]);
+  await db.exec('set role authenticated');
+  const all = (await db.query('select ucenik_id from registry_workbook_students(null)')).rows.map((row) => row.ucenik_id);
+  assert.deepEqual(all, [id(1),id(2),id(4)]);
+  const allImport = async (rows, preview) =>
+    (await db.query('select import_registry_workbook(null,$1,$2) as result', [rows,preview])).rows[0].result;
+  await assert.rejects(allImport([input(3)], false), /nije na popisu/);
+  assert.deepEqual(await allImport([input(4), input(1)], true), { dates: 1, genders: 1 });
+  assert.deepEqual(await allImport([input(4), input(1)], false), { dates: 1, genders: 1 });
+  assert.deepEqual(await allImport([input(4), input(1)], false), { dates: 0, genders: 0 });
+
 });
