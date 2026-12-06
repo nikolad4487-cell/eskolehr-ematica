@@ -1,13 +1,17 @@
 import React, { useState } from 'react';
 import { readStudentWorkbook } from '../../lib/studentWorkbook.mjs';
+import { isWorkbookTimeout, saveStudentWorkbook } from '../../lib/saveStudentWorkbook.mjs';
 import { downloadRows } from '../../lib/exportData.mjs';
 import { supabase } from '../../lib/supabase';
+
+const emptyProgress = { processed: 0, dates: 0, genders: 0 };
 
 export default function StudentWorkbook({ onSaved }) {
   const [classes, setClasses] = useState(null);
   const [classId, setClassId] = useState('');
   const [file, setFile] = useState(null);
   const [preview, setPreview] = useState(null);
+  const [progress, setProgress] = useState(emptyProgress);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
@@ -17,7 +21,9 @@ export default function StudentWorkbook({ onSaved }) {
     try {
       await action();
     } catch (failure) {
-      setError(failure.message);
+      setError(isWorkbookTimeout(failure)
+        ? 'Baza je prekinula zadnju skupinu zbog isteka vremena. Možete ponovno pokušati.'
+        : failure.message);
     } finally {
       setBusy(false);
     }
@@ -25,10 +31,11 @@ export default function StudentWorkbook({ onSaved }) {
 
   async function rpc(name, args) {
     const result = await supabase.rpc(name, args);
-    if (result.error?.code === '57014' || /statement timeout/i.test(result.error?.message ?? '')) {
-      throw new Error('Baza je prekinula radnju zbog isteka vremena. Podaci iz ovog zahtjeva nisu spremljeni.');
+    if (result.error) {
+      const error = new Error(result.error.message);
+      error.code = result.error.code;
+      throw error;
     }
-    if (result.error) throw new Error(result.error.message);
     return result.data;
   }
 
@@ -49,11 +56,17 @@ export default function StudentWorkbook({ onSaved }) {
     if (file.size > 1024 * 1024) throw new Error('Excel datoteka smije imati najviše 1 MB.');
     const rows = readStudentWorkbook(new Uint8Array(await file.arrayBuffer()), maxRows);
     const counts = await rpc('import_registry_workbook', { class_id: targetClass, rows, preview: true });
+    setProgress(emptyProgress);
     setPreview({ rows, ...counts });
   }
 
   async function save() {
-    const counts = await rpc('import_registry_workbook', { class_id: targetClass, rows: preview.rows, preview: false });
+    const counts = await saveStudentWorkbook(
+      preview.rows,
+      (rows) => rpc('import_registry_workbook', { class_id: targetClass, rows, preview: false }),
+      progress,
+      setProgress,
+    );
     setPreview(null);
     setFile(null);
     onSaved(`Upisani datumi rođenja: ${counts.dates}. Upisane oznake spola: ${counts.genders}.`);
@@ -86,9 +99,16 @@ export default function StudentWorkbook({ onSaved }) {
           {classId && (preview ? (
             <div>
               <p>Za upis: datumi rođenja {preview.dates}, oznake spola {preview.genders}.</p>
+              <p>Unos se sprema u skupinama. Ako se prekine, spremljene skupine ostaju upisane.</p>
+              {(busy || progress.processed > 0) && (
+                <p role="status">
+                  Obrađeno {progress.processed} od {preview.rows.length} redaka.
+                  Upisani datumi: {progress.dates}. Upisane oznake spola: {progress.genders}.
+                </p>
+              )}
               <div className="row-actions">
                 <button type="button" className="small-button" disabled={busy} onClick={() => { setPreview(null); setFile(null); setError(''); }}>Natrag</button>
-                <button type="button" className="primary" disabled={busy || !(preview.dates || preview.genders)} onClick={() => void run(save)}>Potvrdi unos</button>
+                <button type="button" className="primary" disabled={busy || !(preview.dates || preview.genders)} onClick={() => void run(save)}>{busy ? 'Spremanje…' : progress.processed > 0 ? 'Nastavi unos' : 'Potvrdi unos'}</button>
               </div>
             </div>
           ) : (
