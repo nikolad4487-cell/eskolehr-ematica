@@ -20,7 +20,9 @@ test('workbook uses active scoped registrations and imports missing values atomi
     create schema auth;
     create function auth.uid() returns uuid language sql as $$ select '${id(100)}'::uuid $$;
     create function public.is_ematica_school_admin(text) returns boolean language sql as $$ select $1='school' $$;
-    create table schools(id text, name text);
+    create table schools(id text, name text, is_active boolean);
+    create table programs(is_active boolean);
+    create table ednevnik_sync_logs(status text);
     create table classes(id text,name text,school_id text,school_year_id int,is_active boolean,school_year text);
     create table school_years(id int, school_id text, label text, is_active boolean);
     create table registry_students(id uuid,first_name text,last_name text,date_of_birth date,gender text,ednevnik_student_id uuid);
@@ -38,6 +40,9 @@ test('workbook uses active scoped registrations and imports missing values atomi
   await db.exec(await readFile(new URL('../supabase/migrations/20261205000101_student_demographics_workbook.sql', import.meta.url), 'utf8'));
   await db.exec(await readFile(new URL('../supabase/migrations/20261206000100_all_classes_student_workbook.sql', import.meta.url), 'utf8'));
   await db.exec(await readFile(new URL('../supabase/migrations/20261206000101_optimize_registry_workbook_import.sql', import.meta.url), 'utf8'));
+  await db.exec("alter table registry_students add column status text default 'ACTIVE'");
+  await db.exec(await readFile(new URL('../supabase/migrations/20261206000102_limit_workbook_import_to_requested_students.sql', import.meta.url), 'utf8'));
+  assert.deepEqual((await db.query('select total_students_count::int as total, active_students_count::int as active, linked_to_ednevnik_count::int as linked from v_ematica_dashboard_stats')).rows, [{ total: 3, active: 3, linked: 1 }]);
   await db.exec('set role authenticated');
   assert.deepEqual((await db.query('select id from registry_workbook_classes()')).rows, [{ id: '1A' }]);
   assert.equal((await db.query("select * from registry_workbook_students('1A')")).rows.length, 2);
@@ -70,7 +75,7 @@ test('workbook uses active scoped registrations and imports missing values atomi
   await db.exec('reset role');
   const batch = Array.from({ length: 240 }, (_, index) => input(1000 + index));
   await db.query(`insert into registry_students
-    select ucenik_id::uuid,'Test',ucenik_id,null,null,null
+    select ucenik_id::uuid,'Test',ucenik_id,null,null,null,'ACTIVE'
     from jsonb_to_recordset($1) as r(ucenik_id text)`, [batch]);
   await db.query(`insert into student_class_enrollments
     select '2A',ucenik_id::uuid,null,'ACTIVE'
