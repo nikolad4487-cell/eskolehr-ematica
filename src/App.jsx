@@ -52,6 +52,7 @@ const EMATICA_NAV_ITEMS = [
   { id: 'subjects', label: 'Predmeti', icon: BookOpen },
   { id: 'classes', label: 'Razredi', icon: School },
   { id: 'students', label: 'Učenici', icon: Users },
+  { id: 'student-workbook', label: 'Excel unos učenika', icon: FileText },
   { id: 'users', label: 'Popis djelatnika', icon: UserPlus },
   { id: 'textbooks', label: 'Udžbenici', icon: BookOpen },
   { id: 'enrollments', label: 'Upisi', icon: UserPlus },
@@ -114,7 +115,7 @@ const EMATICA_NAV_GROUPS = [
     id: 'students',
     label: 'Učenici',
     icon: Users,
-    items: ['students', 'enrollments', 'education-records', 'transport', 'transfers', 'transition'],
+    items: ['students', 'student-workbook', 'enrollments', 'education-records', 'transport', 'transfers', 'transition'],
   },
   {
     id: 'textbooks',
@@ -314,24 +315,30 @@ function getForcedSectionFromHost() {
 
 function useSupabaseQuery(loader, deps = []) {
   const [state, setState] = useState({ data: [], loading: true, error: null });
+  const generation = useRef(0);
 
   const reload = async () => {
+    const currentGeneration = ++generation.current;
     if (!hasSupabaseConfig) {
       setState({ data: [], loading: false, error: 'Nedostaje Supabase konfiguracija u .env datoteci.' });
       return;
     }
 
     setState((current) => ({ ...current, loading: true, error: null }));
-    const result = await loader();
-    if (result.error) {
-      setState({ data: [], loading: false, error: result.error.message });
-      return;
+    try {
+      const result = await loader();
+      if (currentGeneration !== generation.current) return;
+      setState({ data: result.data ?? [], loading: false, error: result.error?.message ?? null });
+    } catch (error) {
+      if (currentGeneration === generation.current) {
+        setState({ data: [], loading: false, error: error instanceof Error ? error.message : 'Dohvat podataka nije uspio.' });
+      }
     }
-    setState({ data: result.data ?? [], loading: false, error: null });
   };
 
   useEffect(() => {
     reload();
+    return () => { generation.current++; };
   }, deps);
 
   return { ...state, reload };
@@ -1203,6 +1210,7 @@ function App() {
           {activeSection === APP_SECTIONS.ematica.id && canUseEmaticaInApp && !isExpert && !isPrincipal && isAdmin && activePage === 'subjects' && <Subjects adminScope={adminScope} />}
           {activeSection === APP_SECTIONS.ematica.id && canUseEmaticaInApp && !isExpert && !isPrincipal && isAdmin && activePage === 'classes' && <Classes adminScope={adminScope} />}
           {activeSection === APP_SECTIONS.ematica.id && canUseEmaticaInApp && !isExpert && !isPrincipal && activePage === 'students' && <Students scopeProfile={profile} isAdmin={isAdmin} />}
+          {activeSection === APP_SECTIONS.ematica.id && canUseEmaticaInApp && !isExpert && !isPrincipal && isAdmin && activePage === 'student-workbook' && <StudentWorkbookPage />}
           {activeSection === APP_SECTIONS.ematica.id && canUseEmaticaInApp && !isExpert && !isPrincipal && isAdmin && activePage === 'users' && <StaffDirectory adminScope={adminScope} />}
           {activeSection === APP_SECTIONS.ematica.id && canUseEmaticaInApp && !isExpert && !isPrincipal && isAdmin && activePage === 'textbooks' && <ExtendedAdminModule type="textbooks" />}
           {activeSection === APP_SECTIONS.ematica.id && canUseEmaticaInApp && !isExpert && !isPrincipal && activePage === 'enrollments' && <Enrollments isAdmin={isAdmin} adminScope={adminScope} />}
@@ -3420,10 +3428,26 @@ async function loadDetailedRows(viewName, tableName) {
   return {data:(detailed.data || basic.data || []).map(row=>({...row,...raw.get(row.id)})),error:null};
 }
 
-async function loadStudentsCurrent() {
-  const extended = await supabase.from('v_ematica_students_current_extended').select('*').order('last_name');
+function isQueryTimeout(error) {
+  return error?.code === '57014' || /statement timeout/i.test(error?.message ?? '');
+}
+
+async function loadStudentsCurrent(classId) {
+  let ids;
+  if (classId) {
+    const roster = await supabase.rpc('registry_workbook_students', { class_id: classId });
+    if (roster.error) return roster;
+    ids = roster.data.map((student) => student.ucenik_id);
+    if (!ids.length) return { data: [], error: null };
+    if (ids.length > 200) return { data: null, error: { message: 'Razred ima više od 200 upisa. Osvježite odabir razreda.' } };
+  }
+  const load = (view) => {
+    const query = supabase.from(view).select('*').order('last_name');
+    return ids ? query.in('registry_student_id', ids) : query;
+  };
+  const extended = await load('v_ematica_students_current_extended');
   if (!isMissingSchemaError(extended.error)) return extended;
-  return supabase.from('v_ematica_students_current').select('*').order('last_name');
+  return load('v_ematica_students_current');
 }
 
 function isMissingSchemaError(error) {
@@ -5104,11 +5128,35 @@ function Classes({ adminScope = {} }) {
   );
 }
 
+function StudentWorkbookPage() {
+  const [message, setMessage] = useState('');
+  return (
+    <Panel title="Excel unos učenika">
+      {message && <p role="status" className="notice">{message}</p>}
+      <StudentWorkbook onSaved={setMessage} />
+    </Panel>
+  );
+}
+
 function Students({ scopeProfile = null, isAdmin = true }) {
   const [query, setQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState('ALL');
   const [syncFilter, setSyncFilter] = useState('ALL');
-  const students = useSupabaseQuery(() => loadStudentsCurrent(), []);
+  const [classId, setClassId] = useState('');
+  const classes = useSupabaseQuery(
+    () => isAdmin ? supabase.rpc('registry_workbook_classes', {}) : Promise.resolve({ data: [], error: null }),
+    [isAdmin]
+  );
+  const students = useSupabaseQuery(async () => {
+    const result = await loadStudentsCurrent(isAdmin ? classId : '');
+    if (!isQueryTimeout(result.error)) return result;
+    return {
+      data: null,
+      error: { message: isAdmin && !classId
+        ? 'Učitavanje cijelog popisa trajalo je predugo. Odaberite razred ili otvorite Excel unos učenika.'
+        : 'Dohvat učenika trajao je predugo. Pokušajte osvježiti popis.' },
+    };
+  }, [isAdmin, classId]);
   const scopedClasses = useSupabaseQuery(
     async () => {
       if (isAdmin || !scopeProfile?.id) return { data: [], error: null };
@@ -5209,6 +5257,13 @@ function Students({ scopeProfile = null, isAdmin = true }) {
           title="Učenici"
           action={
             <div className="toolbar">
+              {isAdmin && classes.data.length > 0 && (
+                <select aria-label="Ograniči popis na razred" value={classId} onChange={(e) => setClassId(e.target.value)}>
+                  <option value="">Svi razredi</option>
+                  {classes.data.map((item) => <option key={item.id} value={item.id}>{item.name} · {item.school}</option>)}
+                </select>
+              )}
+              <ReloadButton onClick={refreshStudents} loading={students.loading} />
               <SearchBox value={query} onChange={setQuery} />
               <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)}>
                 <option value="ALL">Svi statusi</option>
